@@ -489,6 +489,8 @@ function toggleEditKind() {
   const k = $('#formEdit').kind.value;
   document.body.classList.toggle('edit-owned', k === 'owned');
   document.body.classList.toggle('edit-lib', hasLib(k));
+  // ジャンル・判型が必須なのは「蔵書」だけ
+  $('#eGenre').required = $('#eSize').required = k === 'owned';
 }
 function updateCoverPreview() {
   const f = $('#formEdit');
@@ -610,7 +612,7 @@ async function registerIsbn(isbn, { quick = false } = {}) {
   };
   if (quick) {
     if (!book.title) { toast(`見つかりませんでした：${isbnPretty(isbn)}`); return; }
-    if (!book.size) {
+    if (book.kind === 'owned' && !book.size) {
       // 判型が分からないときは、続けて登録を止めて編集画面で選んでもらう（判型は必須）
       await stopScan();
       openEdit(book, '判型が自動で分からなかったので、選んでから保存してください。');
@@ -913,8 +915,8 @@ async function onCode(text) {
   }
   const now = Date.now();
   if (busy || (isbn === lastCode && now - lastAt < 4000)) return;
-  if ($('#scanCont').checked && !$('#scanGenre').value) {
-    $('#scanMsg').textContent = '続けて登録するときは、先にジャンルを選んでください。';
+  if ($('#scanCont').checked && addKind === 'owned' && !$('#scanGenre').value) {
+    $('#scanMsg').textContent = '蔵書を続けて登録するときは、先にジャンルを選んでください。';
     return;
   }
   lastCode = isbn; lastAt = now;
@@ -981,7 +983,7 @@ $('#addKind').onchange = e => { if (e.target.name === 'addkind') addKind = e.tar
 $('#btnScan').onclick = () => {
   $('#scanKind').textContent = `登録先：${KIND_LABEL[addKind]}`;
   const sg = $('#scanGenre'), cur = sg.value;
-  sg.innerHTML = '<option value="">ジャンルを選んでください</option>' + state.genres.map(g => `<option>${esc(g)}</option>`).join('');
+  sg.innerHTML = `<option value="">${addKind === 'owned' ? 'ジャンルを選んでください' : 'ジャンル（あとで選ぶ）'}</option>` + state.genres.map(g => `<option>${esc(g)}</option>`).join('');
   sg.value = state.genres.includes(cur) ? cur : '';
   toggleScanCont();
   startScan();
@@ -1022,8 +1024,8 @@ $('#formEdit').onsubmit = e => {
   e.preventDefault();
   const data = readForm();
   if (!data.title) { toast('書名を入れてください'); return; }
-  if (!data.genre) { toast('ジャンルを選んでください'); $('#eGenre').focus(); return; }
-  if (!data.size) { toast('判型を選んでください'); $('#eSize').focus(); return; }
+  if (data.kind === 'owned' && !data.genre) { toast('蔵書はジャンルを選んでください'); $('#eGenre').focus(); return; }
+  if (data.kind === 'owned' && !data.size) { toast('蔵書は判型を選んでください'); $('#eSize').focus(); return; }
   const wasKind = editing.kind;
   const live = editing.id && state.books.find(b => b.id === editing.id);
   const obj = { ...editing, ...(live || {}), ...data };   // 版の確認結果など、編集中に変わった値を失わないように

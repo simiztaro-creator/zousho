@@ -105,7 +105,7 @@
     <label class="cont"><input type="checkbox" id="scanCont"> 続けて登録する（読んだら確認画面なしで保存）</label>
     <div id="scanGenreRow" hidden>
       <select id="scanGenre" aria-label="ジャンル"></select>
-      <p class="hint">続けて登録する本はすべてこのジャンルになります。判型が自動で分からない本は、その場で編集画面を開きます。</p>
+      <p class="hint">続けて登録する本はすべてこのジャンルになります（蔵書は必須）。判型が自動で分からない蔵書は、その場で編集画面を開きます。</p>
     </div>
     <div class="actions"><button class="ghost" id="btnScanClose">閉じる</button></div>
   </div>
@@ -153,7 +153,7 @@
     </div>
     <div class="grid2">
       <label>定価（税抜・円）<input name="price" inputmode="numeric"></label>
-      <label><span>判型<span class="req">必須</span></span><select name="size" id="eSize" required></select></label>
+      <label><span>判型<span class="req">必須</span></span><select name="size" id="eSize"></select></label>
     </div>
     <p class="hint" id="eSizeHint"></p>
     <label class="owned-field">状態
@@ -162,7 +162,7 @@
         <label><input type="radio" name="condition" value="used"> 古本</label>
       </div>
     </label>
-    <label><span>ジャンル<span class="req">必須</span></span><select name="genre" id="eGenre" required></select></label>
+    <label><span>ジャンル<span class="req">必須</span></span><select name="genre" id="eGenre"></select></label>
     <label>タグ（読点「、」かカンマで区切り）<input name="tags" list="tagList" autocomplete="off"></label>
     <datalist id="tagList"></datalist>
     <div id="tagChips" class="chips"></div>

@@ -1,5 +1,5 @@
 // 画面のファイルだけを保存しておき、電波がなくても開けるようにする（つながるときは常に最新を取る）
-const CACHE = 'zousho-shell-v4';
+const CACHE = 'zousho-shell-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', e => {
