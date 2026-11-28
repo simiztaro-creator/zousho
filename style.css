@@ -12,27 +12,42 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0}
+html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;padding-bottom:calc(90px + env(safe-area-inset-bottom))}
 button,input,select,textarea{font:inherit;color:inherit}
-input,select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+/* iPhone は 16px 未満の入力欄を触ると画面を拡大してしまうので、入力欄はすべて 16px にする */
+input,select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0;font-size:16px!important}
 button{background:var(--chip);border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
 button.primary{background:var(--accent);color:var(--accent-ink);font-weight:600}
 button.ghost{background:transparent;border:1px solid var(--line)}
 button.danger{background:transparent;color:var(--danger);border:1px solid var(--line)}
 button.link{background:none;padding:6px 0;color:var(--accent);text-decoration:underline}
 button.big{width:100%;padding:16px;font-size:17px;background:var(--accent);color:var(--accent-ink);font-weight:600;margin-bottom:12px}
+button.big.alt{background:var(--chip);color:var(--ink)}
+.req{font-size:10.5px;color:#fff;background:#c2410c;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.searchrow{display:flex;gap:6px}
+.searchrow input{flex:1}
+.searchrow select{flex:0 0 auto;width:auto;max-width:42%;font-weight:600;font-size:14px!important;padding:8px 6px}
+.srlist{display:flex;flex-direction:column}
+.sr{display:flex;gap:12px;text-align:left;background:none;padding:10px 0;border-bottom:1px solid var(--line);border-radius:0}
+.sr-c{position:relative;flex:0 0 56px;height:80px;border-radius:2px 4px 4px 2px;overflow:hidden;box-shadow:var(--shadow)}
+.sr-c img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.sr-b{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sr-b .t{font-weight:600;font-size:14px;line-height:1.35}
+.sr-b .a{font-size:12px;color:var(--muted)}
+.sr-b .own{color:var(--wish);font-weight:600}
 
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 16px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
 .tabs{display:flex;flex:1;background:var(--chip);border-radius:10px;padding:3px}
-.tab{flex:1;background:none;border-radius:8px;padding:7px;font-weight:600;color:var(--muted)}
+.tab{flex:1;background:none;border-radius:8px;padding:7px 2px;font-weight:600;color:var(--muted);font-size:14px;white-space:nowrap}
 .tab.active{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
 .icon-btn{background:none;font-size:20px;padding:6px 8px}
 
 .toolbar{padding:10px 16px 4px}
 .filters{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
-.filters select{width:auto;flex:0 0 auto;padding:6px 8px;font-size:13px;border-radius:999px}
+.filters select{width:auto;flex:0 0 auto;padding:5px 8px;font-size:14px!important;border-radius:999px}
 .stats{color:var(--muted);font-size:13px;padding:4px 0}
-body.kind-owned .wish-only, body.kind-wish .owned-only{display:none}
+body:not(.kind-owned) .owned-only, body:not(.kind-lib) .lib-only{display:none}
 
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:16px 12px;padding:8px 16px}
 .book{background:none;padding:0;text-align:left;display:flex;flex-direction:column;gap:5px}
@@ -95,10 +110,10 @@ h3{margin:22px 0 6px;font-size:15px}
 .src{font-size:12px;color:var(--muted);margin:4px 0 0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .seg{display:flex;background:var(--chip);border-radius:9px;padding:3px;gap:3px}
-.seg label{flex:1;flex-direction:row!important;justify-content:center;align-items:center;padding:6px;border-radius:7px;cursor:pointer;color:var(--ink)!important;font-size:14px!important}
+.seg label{flex:1;flex-direction:row!important;justify-content:center;align-items:center;padding:6px 2px;border-radius:7px;cursor:pointer;color:var(--ink)!important;font-size:14px!important;white-space:nowrap}
 .seg input{position:absolute;opacity:0;width:1px;height:1px}
 .seg label:has(input:checked){background:var(--surface);box-shadow:var(--shadow);font-weight:600}
-body.edit-wish .owned-field{display:none}
+body:not(.edit-owned) .owned-field, body:not(.edit-lib) .lib-field{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--chip)}
 button.chip.sug{border:1px dashed var(--line);background:none}

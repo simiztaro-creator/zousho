@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>蔵書管理</title>
 <meta name="theme-color" content="#3b2f2a">
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,13 +16,30 @@
 <header class="top">
   <div class="tabs" role="tablist">
     <button class="tab active" data-kind="owned" role="tab">蔵書</button>
+    <button class="tab" data-kind="want" role="tab">欲しい</button>
     <button class="tab" data-kind="wish" role="tab">読みたい</button>
+    <button class="tab" data-kind="read" role="tab">読んだ</button>
   </div>
   <button class="icon-btn" id="btnSettings" aria-label="設定">⚙</button>
 </header>
 
 <section class="toolbar">
-  <input type="search" id="q" placeholder="書名・著者・出版社・タグで検索">
+  <div class="searchrow">
+    <input type="search" id="q" placeholder="書名・著者・タグで絞り込み">
+    <select id="sort" aria-label="並べ替え">
+      <option value="added-desc">⇅ 登録 新しい順</option>
+      <option value="added-asc">⇅ 登録 古い順</option>
+      <option value="title">⇅ 書名順</option>
+      <option value="author">⇅ 著者順</option>
+      <option value="publisher">⇅ 出版社順</option>
+      <option value="genre">⇅ ジャンル順</option>
+      <option value="size">⇅ 判型順</option>
+      <option value="pub-desc">⇅ 発行 新しい順</option>
+      <option value="pub-asc">⇅ 発行 古い順</option>
+      <option value="price-desc">⇅ 定価 高い順</option>
+      <option value="price-asc">⇅ 定価 安い順</option>
+    </select>
+  </div>
   <div class="filters">
     <select id="fGenre"><option value="">ジャンル：すべて</option></select>
     <select id="fTag"><option value="">タグ：すべて</option></select>
@@ -36,20 +53,12 @@
       <option value="new">新品</option>
       <option value="used">古本</option>
     </select>
-    <select id="fLib" class="wish-only">
+    <select id="fLib" class="lib-only">
       <option value="">図書館：すべて</option>
       <option value="あり">所蔵あり</option>
       <option value="貸出中">貸出中</option>
       <option value="なし">所蔵なし</option>
       <option value="未確認">未確認</option>
-    </select>
-    <select id="sort">
-      <option value="added-desc">登録が新しい順</option>
-      <option value="added-asc">登録が古い順</option>
-      <option value="title">書名順</option>
-      <option value="author">著者順</option>
-      <option value="pub-desc">発行が新しい順</option>
-      <option value="price-desc">定価が高い順</option>
     </select>
   </div>
   <div class="stats" id="stats"></div>
@@ -63,7 +72,15 @@
 <!-- 登録方法の選択 -->
 <dialog id="dlgAdd" class="sheet">
   <h2>本を登録</h2>
+  <p class="hint" style="margin:0 0 4px">登録先</p>
+  <div class="seg" id="addKind" style="margin-bottom:14px">
+    <label><input type="radio" name="addkind" value="owned"> 蔵書</label>
+    <label><input type="radio" name="addkind" value="want"> 欲しい</label>
+    <label><input type="radio" name="addkind" value="wish"> 読みたい</label>
+    <label><input type="radio" name="addkind" value="read"> 読んだ</label>
+  </div>
   <button class="big" id="btnScan">📷 バーコードを読む</button>
+  <button class="big alt" id="btnSearch">🔍 書名・著者で探す</button>
   <form id="formIsbn" class="row">
     <input id="isbnInput" inputmode="numeric" placeholder="ISBNを入力（10桁/13桁）" autocomplete="off">
     <button type="submit">検索</button>
@@ -84,8 +101,28 @@
     <p class="scan-hint">本の裏の「978」「979」で始まるバーコードを横長の枠に入れ、15〜20cmほど離してください</p>
     <p class="msg" id="scanMsg"></p>
     <p class="scan-stat" id="scanStat"></p>
+    <p class="hint" id="scanKind"></p>
     <label class="cont"><input type="checkbox" id="scanCont"> 続けて登録する（読んだら確認画面なしで保存）</label>
+    <div id="scanGenreRow" hidden>
+      <select id="scanGenre" aria-label="ジャンル"></select>
+      <p class="hint">続けて登録する本はすべてこのジャンルになります。判型が自動で分からない本は、その場で編集画面を開きます。</p>
+    </div>
     <div class="actions"><button class="ghost" id="btnScanClose">閉じる</button></div>
+  </div>
+</dialog>
+
+<!-- 書名・著者で探す -->
+<dialog id="dlgSearch" class="full">
+  <div class="scan-wrap">
+    <h2>書名・著者で探す</h2>
+    <form id="formSearch" class="row">
+      <input type="search" id="kwInput" placeholder="書名や著者名（例：憲法 芦部）" enterkeyhint="search" autocomplete="off">
+      <button type="submit" class="primary">検索</button>
+    </form>
+    <p class="hint" id="searchKind"></p>
+    <p class="msg" id="searchMsg"></p>
+    <div id="searchList" class="srlist"></div>
+    <div class="actions"><button type="button" class="ghost" id="btnSearchClose">閉じる</button></div>
   </div>
 </dialog>
 
@@ -97,7 +134,9 @@
       <div class="edit-head-r">
         <div class="seg" id="eKind">
           <label><input type="radio" name="kind" value="owned" checked> 蔵書</label>
+          <label><input type="radio" name="kind" value="want"> 欲しい</label>
           <label><input type="radio" name="kind" value="wish"> 読みたい</label>
+          <label><input type="radio" name="kind" value="read"> 読んだ</label>
         </div>
         <p class="isbn" id="eIsbn"></p>
         <p class="src" id="eSrc"></p>
@@ -114,7 +153,7 @@
     </div>
     <div class="grid2">
       <label>定価（税抜・円）<input name="price" inputmode="numeric"></label>
-      <label>判型<select name="size" id="eSize"></select></label>
+      <label><span>判型<span class="req">必須</span></span><select name="size" id="eSize" required></select></label>
     </div>
     <p class="hint" id="eSizeHint"></p>
     <label class="owned-field">状態
@@ -123,12 +162,12 @@
         <label><input type="radio" name="condition" value="used"> 古本</label>
       </div>
     </label>
-    <label>ジャンル<select name="genre" id="eGenre"></select></label>
+    <label><span>ジャンル<span class="req">必須</span></span><select name="genre" id="eGenre" required></select></label>
     <label>タグ（読点「、」かカンマで区切り）<input name="tags" list="tagList" autocomplete="off"></label>
     <datalist id="tagList"></datalist>
     <div id="tagChips" class="chips"></div>
 
-    <fieldset class="libs">
+    <fieldset class="libs lib-field">
       <legend>図書館の所蔵状況</legend>
       <div id="libRows"></div>
       <button type="button" class="link" id="btnAddLib">＋ 図書館を追加</button>
