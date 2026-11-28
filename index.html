@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>蔵書管理</title>
+<meta name="theme-color" content="#3b2f2a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="蔵書管理">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-kind="owned" role="tab">蔵書</button>
+    <button class="tab" data-kind="wish" role="tab">読みたい</button>
+  </div>
+  <button class="icon-btn" id="btnSettings" aria-label="設定">⚙</button>
+</header>
+
+<section class="toolbar">
+  <input type="search" id="q" placeholder="書名・著者・出版社・タグで検索">
+  <div class="filters">
+    <select id="fGenre"><option value="">ジャンル：すべて</option></select>
+    <select id="fTag"><option value="">タグ：すべて</option></select>
+    <select id="fSize"><option value="">判型：すべて</option></select>
+    <select id="fCond" class="owned-only">
+      <option value="">新品・古本</option>
+      <option value="new">新品</option>
+      <option value="used">古本</option>
+    </select>
+    <select id="fLib" class="wish-only">
+      <option value="">図書館：すべて</option>
+      <option value="あり">所蔵あり</option>
+      <option value="貸出中">貸出中</option>
+      <option value="なし">所蔵なし</option>
+      <option value="未確認">未確認</option>
+    </select>
+    <select id="sort">
+      <option value="added-desc">登録が新しい順</option>
+      <option value="added-asc">登録が古い順</option>
+      <option value="title">書名順</option>
+      <option value="author">著者順</option>
+      <option value="pub-desc">発行が新しい順</option>
+      <option value="price-desc">定価が高い順</option>
+    </select>
+  </div>
+  <div class="stats" id="stats"></div>
+</section>
+
+<main id="shelf" class="shelf"></main>
+<p id="empty" class="empty" hidden>まだ登録がありません。右下の「＋」から登録できます。</p>
+
+<button class="fab" id="btnAdd" aria-label="本を登録">＋</button>
+
+<!-- 登録方法の選択 -->
+<dialog id="dlgAdd" class="sheet">
+  <h2>本を登録</h2>
+  <button class="big" id="btnScan">📷 バーコードを読む</button>
+  <form id="formIsbn" class="row">
+    <input id="isbnInput" inputmode="numeric" placeholder="ISBNを入力（10桁/13桁）" autocomplete="off">
+    <button type="submit">検索</button>
+  </form>
+  <button class="link" id="btnManual">ISBNなしで手入力する</button>
+  <p class="msg" id="addMsg"></p>
+  <div class="actions"><button class="ghost" data-close>閉じる</button></div>
+</dialog>
+
+<!-- カメラ -->
+<dialog id="dlgScan" class="full">
+  <div class="scan-wrap">
+    <div id="reader"></div>
+    <p class="scan-hint">本の裏の「978」「979」で始まるバーコードを枠に入れてください</p>
+    <p class="msg" id="scanMsg"></p>
+    <label class="cont"><input type="checkbox" id="scanCont"> 続けて登録する（読んだら確認画面なしで保存）</label>
+    <div class="actions"><button class="ghost" id="btnScanClose">閉じる</button></div>
+  </div>
+</dialog>
+
+<!-- 編集 -->
+<dialog id="dlgEdit" class="full">
+  <form id="formEdit" class="edit" method="dialog">
+    <div class="edit-head">
+      <img id="eCover" class="cover-lg" alt="">
+      <div class="edit-head-r">
+        <div class="seg" id="eKind">
+          <label><input type="radio" name="kind" value="owned" checked> 蔵書</label>
+          <label><input type="radio" name="kind" value="wish"> 読みたい</label>
+        </div>
+        <p class="isbn" id="eIsbn"></p>
+        <p class="src" id="eSrc"></p>
+      </div>
+    </div>
+
+    <label>書名<input name="title" required></label>
+    <label>著者<input name="authors"></label>
+    <div class="grid2">
+      <label>出版社<input name="publisher"></label>
+      <label>発行日<input name="pubdate" placeholder="2024-05"></label>
+    </div>
+    <div class="grid2">
+      <label>定価（税抜・円）<input name="price" inputmode="numeric"></label>
+      <label>判型<select name="size" id="eSize"></select></label>
+    </div>
+    <p class="hint" id="eSizeHint"></p>
+    <label class="owned-field">状態
+      <div class="seg">
+        <label><input type="radio" name="condition" value="new" checked> 新品</label>
+        <label><input type="radio" name="condition" value="used"> 古本</label>
+      </div>
+    </label>
+    <label>ジャンル<select name="genre" id="eGenre"></select></label>
+    <label>タグ（読点「、」かカンマで区切り）<input name="tags" list="tagList" autocomplete="off"></label>
+    <datalist id="tagList"></datalist>
+    <div id="tagChips" class="chips"></div>
+
+    <fieldset class="libs">
+      <legend>図書館の所蔵状況</legend>
+      <div id="libRows"></div>
+      <button type="button" class="link" id="btnAddLib">＋ 図書館を追加</button>
+      <datalist id="libList"></datalist>
+    </fieldset>
+
+    <label>メモ<textarea name="memo" rows="3"></textarea></label>
+    <label>書影の画像URL（自動で入らないとき）<input name="cover" inputmode="url"></label>
+
+    <div class="actions sticky">
+      <button type="button" class="danger" id="btnDelete">削除</button>
+      <span class="sp"></span>
+      <button type="button" class="ghost" id="btnCancel">キャンセル</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 設定 -->
+<dialog id="dlgSettings" class="full">
+  <div class="settings">
+    <h2>設定</h2>
+    <h3>ジャンル</h3>
+    <p class="hint">蔵書と読みたい本で共通です。名前を変えると登録済みの本にも反映されます。</p>
+    <ul id="genreList" class="editlist"></ul>
+    <form id="formGenre" class="row">
+      <input id="genreInput" placeholder="ジャンルを追加">
+      <button type="submit">追加</button>
+    </form>
+
+    <h3>バックアップ</h3>
+    <p class="hint">データはこのスマホ（ブラウザ）の中だけに保存されています。ときどき書き出しておくと安心です。</p>
+    <div class="row wrap">
+      <button id="btnExport">JSONで書き出し</button>
+      <button id="btnCsv">CSVで書き出し</button>
+      <label class="filebtn">JSONから読み込み<input type="file" id="fileImport" accept="application/json,.json" hidden></label>
+    </div>
+    <p class="msg" id="setMsg"></p>
+    <div class="actions"><button class="ghost" data-close>閉じる</button></div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
