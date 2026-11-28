@@ -81,6 +81,7 @@ h3{margin:22px 0 6px;font-size:15px}
 .cam-torch{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.55);color:#fff;font-size:20px;border-radius:50%;width:44px;height:44px;padding:0}
 .cam-torch.on{background:#f5c542}
 .scan-hint{font-size:13px;color:var(--muted)}
+.scan-stat{font-size:11px;color:var(--muted);margin:2px 0 8px;font-family:ui-monospace,Consolas,monospace}
 .cont{display:flex;gap:8px;align-items:center;font-size:14px}
 .cont input{width:auto}
 

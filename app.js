@@ -602,17 +602,29 @@ let detector = null, stream = null, scanning = false, lastCode = '', lastAt = 0,
 const cropCanvas = document.createElement('canvas');
 const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
 
+let detKind = '', scanStat = { frames: 0, err: '', res: '', zoom: '' };
+
 async function getDetector() {
   if (detector) return detector;
   try {
     if ('BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats()).includes('ean_13')) {
       detector = new window.BarcodeDetector({ formats: ['ean_13'] });
+      detKind = '端末';
       return detector;
     }
   } catch (e) { /* 互換部品へ */ }
   const mod = await import(PONYFILL_URL);
-  detector = new mod.BarcodeDetector({ formats: ['ean_13'] });
+  const d = new mod.BarcodeDetector({ formats: ['ean_13'] });
+  // 読み取り部品（wasm）をここで読み込んでおく（失敗したらここで分かる）
+  const c = document.createElement('canvas'); c.width = c.height = 8;
+  await d.detect(c);
+  detector = d; detKind = '互換';
   return detector;
+}
+
+function showScanStat() {
+  const s = scanStat;
+  $('#scanStat').textContent = `読取：${detKind || '準備中'}　カメラ：${s.res || '-'}${s.zoom ? '　ズーム×' + s.zoom : ''}　試行：${s.frames}${s.err ? '　エラー：' + s.err : ''}`;
 }
 
 async function startScan() {
@@ -633,38 +645,79 @@ async function startScan() {
     const caps = track.getCapabilities ? track.getCapabilities() : {};
     const adv = {};
     if ((caps.focusMode || []).includes('continuous')) adv.focusMode = 'continuous';
-    if (Object.keys(adv).length) track.applyConstraints({ advanced: [adv] }).catch(() => {});
+    // 少し離した位置でもバーコードが大きく写るよう、ズームできる機種では約2倍にする
+    // （近づけすぎるとピントが合わない機種への対策）
+    if (caps.zoom && caps.zoom.max >= 1.5) adv.zoom = Math.min(2, caps.zoom.max);
+    if (Object.keys(adv).length) {
+      try { await track.applyConstraints({ advanced: [adv] }); } catch (e) {}
+    }
+    const st2 = track.getSettings ? track.getSettings() : {};
+    scanStat = { frames: 0, err: '', res: '', zoom: st2.zoom && st2.zoom > 1 ? Math.round(st2.zoom * 10) / 10 : '' };
     if (caps.torch) $('#btnTorch').hidden = false;
     const v = $('#camVideo');
     v.srcObject = stream;
     await v.play();
+    scanStat.res = `${v.videoWidth}×${v.videoHeight}`;
     $('#scanMsg').textContent = '';
+    showScanStat();
     scanning = true;
     scanLoop(det);
   } catch (e) {
     $('#scanMsg').textContent = (e && e.name === 'NotAllowedError')
       ? 'カメラが許可されていません。ブラウザの設定でこのサイトのカメラを許可してください。'
       : 'カメラを起動できませんでした（' + (e.message || e) + '）';
+    scanStat.err = String(e && (e.message || e)).slice(0, 60);
+    showScanStat();
   }
+}
+
+// 画面に出ている枠が、カメラ映像のどこに当たるかを求める（object-fit: cover を考慮）
+function frameRectInVideo(v) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  const box = v.getBoundingClientRect(), fr = $('.cam-frame').getBoundingClientRect();
+  if (!box.width || !fr.width) return { x: 0, y: Math.round(vh * 0.3), w: vw, h: Math.round(vh * 0.4) };
+  const s = Math.max(box.width / vw, box.height / vh);
+  const offX = (box.width - vw * s) / 2, offY = (box.height - vh * s) / 2;
+  let x = (fr.left - box.left - offX) / s, y = (fr.top - box.top - offY) / s;
+  let w = fr.width / s, h = fr.height / s;
+  // 枠から少しはみ出していても読めるよう、上下左右に余裕を持たせる
+  const mx = w * 0.05, my = h * 0.3;
+  x -= mx; w += mx * 2; y -= my; h += my * 2;
+  x = Math.max(0, x); y = Math.max(0, y);
+  w = Math.min(vw - x, w); h = Math.min(vh - y, h);
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
 async function scanLoop(det) {
   const v = $('#camVideo');
+  let n = 0;
   while (scanning) {
     if (v.readyState >= 2 && v.videoWidth) {
       // 画面の枠（横長）に当たる部分だけを切り出して読む → 速く、誤読も減る
-      const vw = v.videoWidth, vh = v.videoHeight;
-      const sw = Math.round(vw * 0.9), sh = Math.round(vh * 0.4);
-      const sx = Math.round((vw - sw) / 2), sy = Math.round((vh - sh) / 2);
-      const scale = Math.min(1, 1280 / sw);
-      cropCanvas.width = Math.round(sw * scale); cropCanvas.height = Math.round(sh * scale);
-      cropCtx.drawImage(v, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+      const r = frameRectInVideo(v);
+      // 大きさを変えながら試す：そのまま／拡大（映像が粗いとき）／縮小（少しぼけているとき）
+      const mode = n++ % 3;
+      let scale = Math.min(1, 1280 / r.w);
+      if (mode === 1) scale = r.w < 1000 ? Math.min(2.5, 1200 / r.w) : 0.75;
+      if (mode === 2) scale = Math.min(0.5, 640 / r.w);
+      cropCanvas.width = Math.max(1, Math.round(r.w * scale));
+      cropCanvas.height = Math.max(1, Math.round(r.h * scale));
+      cropCtx.imageSmoothingEnabled = true;
+      cropCtx.imageSmoothingQuality = 'high';
+      cropCtx.drawImage(v, r.x, r.y, r.w, r.h, 0, 0, cropCanvas.width, cropCanvas.height);
       try {
-        const codes = await det.detect(cropCanvas);
-        for (const c of codes) await onCode(c.rawValue);
-      } catch (e) { /* 次のフレームへ */ }
+        const vals = (await det.detect(cropCanvas)).map(c => c.rawValue);
+        // 上の段（ISBN）と下の段（価格）が両方写っていたら、ISBN を優先する
+        const hit = vals.find(t => isbnNormalize(t)) || vals[0];
+        if (hit) await onCode(hit);
+      } catch (e) { scanStat.err = String(e && (e.message || e)).slice(0, 60); }
+      scanStat.frames++;
+      if (scanStat.frames % 10 === 0) {
+        scanStat.res = `${v.videoWidth}×${v.videoHeight}`;
+        showScanStat();
+      }
     }
-    await new Promise(r => requestAnimationFrame(r));
+    await new Promise(r => setTimeout(r, 15));
   }
 }
 
