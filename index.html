@@ -27,6 +27,10 @@
     <select id="fGenre"><option value="">ジャンル：すべて</option></select>
     <select id="fTag"><option value="">タグ：すべて</option></select>
     <select id="fSize"><option value="">判型：すべて</option></select>
+    <select id="fNew">
+      <option value="">新しい版：すべて</option>
+      <option value="newer">新しい版がある本</option>
+    </select>
     <select id="fCond" class="owned-only">
       <option value="">新品・古本</option>
       <option value="new">新品</option>
@@ -72,8 +76,12 @@
 <!-- カメラ -->
 <dialog id="dlgScan" class="full">
   <div class="scan-wrap">
-    <div id="reader"></div>
-    <p class="scan-hint">本の裏の「978」「979」で始まるバーコードを枠に入れてください</p>
+    <div class="cam">
+      <video id="camVideo" playsinline muted autoplay></video>
+      <div class="cam-frame"><span class="cam-line"></span></div>
+      <button type="button" class="cam-torch" id="btnTorch" hidden aria-label="ライト">💡</button>
+    </div>
+    <p class="scan-hint">本の裏の「978」「979」で始まるバーコードを横長の枠に入れ、15〜20cmほど離してください</p>
     <p class="msg" id="scanMsg"></p>
     <label class="cont"><input type="checkbox" id="scanCont"> 続けて登録する（読んだら確認画面なしで保存）</label>
     <div class="actions"><button class="ghost" id="btnScanClose">閉じる</button></div>
@@ -94,6 +102,8 @@
         <p class="src" id="eSrc"></p>
       </div>
     </div>
+
+    <div id="eNewer" class="newer"></div>
 
     <label>書名<input name="title" required></label>
     <label>著者<input name="authors"></label>
@@ -148,6 +158,11 @@
       <button type="submit">追加</button>
     </form>
 
+    <h3>新しい版の確認</h3>
+    <p class="hint">登録したときと、その後は約30日ごとに（アプリを開いたときに少しずつ）国立国会図書館のデータで新しい版が出ていないか確かめます。ここから全冊を今すぐ確かめることもできます。</p>
+    <div class="row wrap"><button id="btnEdAll">すべての本を今すぐ確認</button></div>
+    <p class="msg" id="edMsg"></p>
+
     <h3>バックアップ</h3>
     <p class="hint">データはこのスマホ（ブラウザ）の中だけに保存されています。ときどき書き出しておくと安心です。</p>
     <div class="row wrap">
@@ -162,7 +177,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

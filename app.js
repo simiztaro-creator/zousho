@@ -102,7 +102,7 @@ async function fromOpenBD(isbn) {
 }
 
 // 「村上,春樹,1949-」→「村上春樹」
-const cleanName = n => String(n || '').replace(/,?\s*\d{4}-(\d{4})?/g, '').replace(/[,，]\s*/g, '').trim();
+const cleanName = n => String(n || '').replace(/,?\s*\d{4}-(\d{4})?.*$/, '').replace(/[,，]\s*/g, '').trim();
 function cleanAuthors(s) {
   const roles = { '著': '', '著者': '', '文': '', '作': '', '編': '編', '編集': '編', '編著': '編著', '訳': '訳', '翻訳': '訳', '監修': '監修', '絵': '絵', 'イラスト': '絵' };
   const out = String(s || '').split(/\s+/).filter(Boolean).map(tok => {
@@ -178,6 +178,102 @@ function imageExists(url, ms = 6000) {
   });
 }
 
+/* ---------- 新しい版の確認（国立国会図書館サーチ SRU） ---------- */
+const ED_INTERVAL_DAYS = 30;     // 何日ごとに確認し直すか
+const ED_PER_OPEN = 15;          // アプリを開いたときに確認する最大冊数
+
+async function ndlSru(query, max = 200) {
+  const url = 'https://ndlsearch.ndl.go.jp/api/sru?operation=searchRetrieve&recordSchema=dcndl&recordPacking=xml'
+    + `&maximumRecords=${max}&query=` + encodeURIComponent(query);
+  const xml = await fetchText(url, 40000);
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const all = el => [...el.getElementsByTagName('*')];
+  return all(doc).filter(x => x.localName === 'BibResource').map(r => {
+    const kids = all(r);
+    const txt = n => { const e = kids.find(x => x.localName === n); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+    const titleEl = kids.find(x => x.localName === 'title' && x.parentElement === r)
+      || kids.find(x => x.localName === 'title');
+    const titleVal = titleEl ? ([...titleEl.getElementsByTagName('*')].find(x => x.localName === 'value') || titleEl).textContent.trim() : '';
+    const isbns = kids.filter(x => x.localName === 'identifier' && /ISBN/.test(x.getAttribute('rdf:datatype') || ''))
+      .map(x => isbnNormalize(x.textContent)).filter(Boolean);
+    const creators = kids.filter(x => x.localName === 'creator')
+      .map(x => { const n = [...x.getElementsByTagName('*')].find(y => y.localName === 'name'); return cleanName(n ? n.textContent : x.textContent); })
+      .filter(Boolean);
+    const link = (kids.find(x => x.localName === 'BibAdminResource') || r).getAttribute('rdf:about') || r.getAttribute('rdf:about') || '';
+    return {
+      title: titleVal, edition: txt('edition'), volume: kids.filter(x => x.localName === 'volume').map(v => v.textContent.replace(/\s+/g, ' ').trim()).join(' '),
+      date: fmtDate(txt('date') || txt('issued')), isbns, creators, link,
+    };
+  });
+}
+
+const ED_RE = /(第\s*[0-9０-９一二三四五六七八九十]+\s*版|新\s*版|改訂.{0,3}版|増補.{0,3}版|補訂.{0,3}版|全訂.{0,3}版|新訂.{0,3}版|[0-9０-９]+\s*(th|rd|nd|st)?\s*ed(ition)?\.?)/gi;
+const ED_TEST = new RegExp(ED_RE.source, 'i');
+const normTitle = s => String(s || '').normalize('NFKC').replace(ED_RE, '').replace(/[\s　・:：.,，、()（）\[\]［］〔〕「」『』"'‐\-−–—~〜]/g, '').toLowerCase();
+const normVol = s => String(s || '').normalize('NFKC').split(/\s/)[0] || '';
+const ym = d => String(d || '').slice(0, 7);
+
+async function checkNewEdition(b) {
+  if (!b.title) return b.newer || null;
+  // 1) 自分の書誌（版・タイトル・著者）を国会図書館から取る
+  let self = null;
+  if (b.isbn) {
+    const recs = await ndlSru(`isbn="${b.isbn}" AND dpid=iss-ndl-opac`, 5).catch(() => []);
+    self = recs[0] || null;
+  }
+  const baseTitle = (self && self.title) || b.title;
+  const myDate = ym((self && self.date) || b.pubdate);
+  const myEd = (self && self.edition) || '';
+  const author = (self && self.creators[0]) || cleanName(String(b.authors || '').split(/[、,（(]/)[0]);
+  b.edition = myEd || b.edition || '';
+  if (!myDate) { b.edCheckedAt = new Date().toISOString(); return null; }
+
+  // 2) 同じタイトル・同じ著者の本を探す
+  const mainTitle = baseTitle.split(/\s*[:：]\s*/)[0].replace(ED_RE, '').replace(/"/g, '').trim();
+  const q = `title="${mainTitle}"` + (author ? ` AND creator="${author.replace(/"/g, '')}"` : '') + ' AND dpid=iss-ndl-opac';
+  const recs = await ndlSru(q, 100);
+  const key = normTitle(mainTitle);
+  const myVol = normVol(self ? self.volume : '');
+  const ignore = new Set(b.edIgnore || []);
+  const cands = recs.filter(r =>
+    r.isbns.length && !r.isbns.includes(b.isbn) && !r.isbns.some(i => ignore.has(i)) &&
+    normTitle(r.title.split(/\s*[:：]\s*/)[0]) === key &&
+    normVol(r.volume) === myVol &&
+    (r.edition || ED_TEST.test(r.title)) &&
+    r.edition !== myEd &&
+    ym(r.date) > myDate);
+  cands.sort((x, y) => ym(y.date).localeCompare(ym(x.date)));
+  const best = cands[0];
+  b.newer = best ? { isbn: best.isbns[0], title: best.title, edition: best.edition, date: best.date, link: best.link.replace(/#.*$/, '') } : null;
+  b.edCheckedAt = new Date().toISOString();
+  return b.newer;
+}
+
+let edRunning = false;
+async function runEditionChecks({ all = false, onProgress } = {}) {
+  if (edRunning) return;
+  edRunning = true;
+  const limit = Date.now() - ED_INTERVAL_DAYS * 864e5;
+  const targets = state.books.filter(b => b.title && (all || !b.edCheckedAt || Date.parse(b.edCheckedAt) < limit));
+  const list = all ? targets : targets.slice(0, ED_PER_OPEN);
+  let found = 0, done = 0;
+  try {
+    for (const b of list) {
+      const before = b.newer && b.newer.isbn;
+      try { await checkNewEdition(b); }
+      catch (e) { b.edCheckedAt = new Date(Date.now() - (ED_INTERVAL_DAYS - 3) * 864e5).toISOString(); }  // 失敗したら3日後にもう一度
+      if (b.newer && b.newer.isbn !== before) found++;
+      done++;
+      save();
+      if (onProgress) onProgress(done, list.length);
+      await new Promise(r => setTimeout(r, 1200));   // 国会図書館に負荷をかけないよう間をあける
+    }
+  } finally { edRunning = false; }
+  render();
+  if (found) toast(`新しい版が見つかった本が ${found} 冊あります`);
+  return { checked: done, found };
+}
+
 async function lookup(isbn) {
   const [o, n, g] = await Promise.allSettled([fromOpenBD(isbn), fromNDL(isbn), fromGoogle(isbn)]);
   const ob = o.value || {}, nd = n.value || {}, gb = g.value || {};
@@ -210,7 +306,7 @@ async function lookup(isbn) {
 
 /* ---------- 一覧 ---------- */
 let kind = 'owned';
-const filt = { q: '', genre: '', tag: '', size: '', cond: '', lib: '', sort: 'added-desc' };
+const filt = { q: '', genre: '', tag: '', size: '', cond: '', lib: '', newer: '', sort: 'added-desc' };
 
 function libSummary(b) {
   const st = (b.libs || []).map(l => l.status);
@@ -229,6 +325,7 @@ function filtered() {
   if (filt.size) list = list.filter(b => (filt.size === '__none' ? !b.size : b.size === filt.size));
   if (kind === 'owned' && filt.cond) list = list.filter(b => (b.condition || 'new') === filt.cond);
   if (kind === 'wish' && filt.lib) list = list.filter(b => libSummary(b) === filt.lib);
+  if (filt.newer) list = list.filter(b => b.newer);
   const cmp = {
     'added-desc': (a, b) => (b.added || '').localeCompare(a.added || ''),
     'added-asc': (a, b) => (a.added || '').localeCompare(b.added || ''),
@@ -251,6 +348,7 @@ function coverHtml(b) {
     if (ls === 'あり') badge = '<span class="badge lib">図書館あり</span>';
     else if (ls === '貸出中') badge = '<span class="badge lib">貸出中</span>';
   }
+  if (b.newer) badge += '<span class="badge newed">新版あり</span>';
   return `<div class="cover">${ph}${img}${badge}</div>`;
 }
 
@@ -270,8 +368,9 @@ function render() {
   const all = state.books.filter(b => b.kind === kind);
   $('#empty').hidden = all.length > 0;
   const total = list.reduce((s, b) => s + (+b.price || 0), 0);
+  const nNew = all.filter(b => b.newer).length;
   $('#stats').textContent = all.length
-    ? `${list.length === all.length ? '' : `${list.length} / `}${all.length}冊　定価合計 ${yen(total) || '¥0'}（税抜）`
+    ? `${list.length === all.length ? '' : `${list.length} / `}${all.length}冊　定価合計 ${yen(total) || '¥0'}（税抜）${nNew ? `　新しい版あり ${nNew}冊` : ''}`
     : '';
 }
 
@@ -325,10 +424,57 @@ function openEdit(book, info) {
   $('#libRows').innerHTML = '';
   (book.libs || []).forEach(addLibRow);
   $('#btnDelete').hidden = !book.id;
+  renderNewer(book);
   toggleEditKind();
   $('#dlgEdit').showModal();
   $('#dlgEdit').scrollTop = 0;
 }
+/* 編集画面の「新しい版」欄 */
+function renderNewer(book) {
+  const box = $('#eNewer');
+  box.className = 'newer';
+  if (!book.id) { box.innerHTML = ''; return; }
+  const live = state.books.find(b => b.id === book.id) || book;
+  const n = live.newer;
+  if (n) {
+    const owned = state.books.find(b => b.isbn === n.isbn);
+    box.classList.add('show');
+    box.innerHTML = `
+      <div><b>新しい版があります</b>：${esc(n.edition || '')}（${esc(n.date || '')} 発行）${live.edition ? `　※この本は ${esc(live.edition)}` : ''}</div>
+      <div class="hint">ISBN ${esc(isbnPretty(n.isbn))}${owned ? `　— すでに「${owned.kind === 'owned' ? '蔵書' : '読みたい本'}」に登録済み` : ''}</div>
+      <div class="row">
+        ${n.link ? `<a class="btn" href="${esc(n.link)}" target="_blank" rel="noopener">国会図書館で見る ↗</a>` : ''}
+        ${owned ? '' : '<button type="button" id="btnNewerWish">読みたい本に追加</button>'}
+        <button type="button" id="btnNewerIgnore">この通知を消す</button>
+      </div>`;
+  } else {
+    box.classList.add('show', 'quiet');
+    const when = live.edCheckedAt ? `新しい版は見つかっていません（${live.edCheckedAt.slice(0, 10)} 確認）` : '新しい版はまだ確認していません';
+    box.innerHTML = `<div class="row" style="margin:0;align-items:center">${when}<button type="button" id="btnNewerCheck">今すぐ確認</button></div>`;
+  }
+}
+$('#eNewer').addEventListener('click', async e => {
+  const live = editing && editing.id && state.books.find(b => b.id === editing.id);
+  if (!live) return;
+  if (e.target.id === 'btnNewerCheck') {
+    e.target.disabled = true; e.target.textContent = '確認中…';
+    try { await checkNewEdition(live); save(); render(); }
+    catch (err) { toast('確認できませんでした（通信エラー）。少し時間をおいてお試しください。'); }
+    renderNewer(live);
+  } else if (e.target.id === 'btnNewerIgnore') {
+    live.edIgnore = [...new Set([...(live.edIgnore || []), live.newer.isbn])];
+    live.newer = null;
+    save(); render(); renderNewer(live); toast('通知を消しました（この版より新しい版が出たら、また知らせます）');
+  } else if (e.target.id === 'btnNewerWish') {
+    const isbn = live.newer.isbn;
+    $('#dlgEdit').close();
+    const prev = kind; kind = 'wish';
+    $('#dlgAdd').showModal();
+    await registerIsbn(isbn);
+    kind = prev;
+  }
+});
+
 function toggleEditKind() { document.body.classList.toggle('edit-wish', $('#formEdit').kind.value === 'wish'); }
 function updateCoverPreview() {
   const f = $('#formEdit');
@@ -399,6 +545,24 @@ function saveBook(b) {
   save();
 }
 
+/* 登録直後に、裏で新しい版を確かめる（順番待ちにして国会図書館へは1件ずつ） */
+let bgQueue = Promise.resolve();
+function bgCheck(id, retry = 1) {
+  bgQueue = bgQueue.then(async () => {
+    const b = state.books.find(x => x.id === id);
+    if (!b) return;
+    try {
+      const n = await checkNewEdition(b);
+      save(); render();
+      if (n) toast(`「${b.title}」には新しい版（${n.edition || n.date}）があります`);
+    } catch (e) {
+      // 一度だけ少し待ってやり直す。だめなら次にアプリを開いたときの定期確認に任せる
+      if (retry > 0) setTimeout(() => bgCheck(id, retry - 1), 20000);
+    }
+    await new Promise(r => setTimeout(r, 1200));
+  });
+}
+
 /* ---------- 登録の流れ ---------- */
 async function registerIsbn(isbn, { quick = false } = {}) {
   const dup = state.books.find(b => b.isbn === isbn);
@@ -423,6 +587,7 @@ async function registerIsbn(isbn, { quick = false } = {}) {
     if (!book.title) { toast(`見つかりませんでした：${isbnPretty(isbn)}`); return; }
     saveBook(book); render();
     toast(`登録しました：${book.title}`);
+    bgCheck(book.id);
     return;
   }
   $('#dlgAdd').close();
@@ -430,29 +595,100 @@ async function registerIsbn(isbn, { quick = false } = {}) {
 }
 
 /* ---------- バーコード ---------- */
-let scanner = null, lastCode = '', lastAt = 0, busy = false;
-async function startScan() {
-  if (!window.Html5Qrcode) { toast('読み取り部品を読み込めませんでした。通信状態を確認してください。'); return; }
-  $('#dlgAdd').close();
-  $('#scanMsg').textContent = '';
-  $('#dlgScan').showModal();
-  scanner = new Html5Qrcode('reader', {
-    formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
-    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-    verbose: false,
-  });
+/* 端末に BarcodeDetector があればそれを使い（Android の Chrome など・高速）、
+   なければ zxing-wasm 版の互換部品を使う（iPhone など）。 */
+const PONYFILL_URL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.3/dist/es/ponyfill.js/+esm';
+let detector = null, stream = null, scanning = false, lastCode = '', lastAt = 0, busy = false;
+const cropCanvas = document.createElement('canvas');
+const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+async function getDetector() {
+  if (detector) return detector;
   try {
-    await scanner.start({ facingMode: 'environment' },
-      { fps: 12, qrbox: (w, h) => ({ width: Math.min(300, w * 0.85), height: Math.min(140, h * 0.5) }) },
-      onCode, () => {});
+    if ('BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats()).includes('ean_13')) {
+      detector = new window.BarcodeDetector({ formats: ['ean_13'] });
+      return detector;
+    }
+  } catch (e) { /* 互換部品へ */ }
+  const mod = await import(PONYFILL_URL);
+  detector = new mod.BarcodeDetector({ formats: ['ean_13'] });
+  return detector;
+}
+
+async function startScan() {
+  $('#dlgAdd').close();
+  $('#scanMsg').textContent = '準備中…';
+  $('#btnTorch').hidden = true;
+  $('#dlgScan').showModal();
+  try {
+    const [det, st] = await Promise.all([
+      getDetector(),
+      navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      }),
+    ]);
+    stream = st;
+    const track = stream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    const adv = {};
+    if ((caps.focusMode || []).includes('continuous')) adv.focusMode = 'continuous';
+    if (Object.keys(adv).length) track.applyConstraints({ advanced: [adv] }).catch(() => {});
+    if (caps.torch) $('#btnTorch').hidden = false;
+    const v = $('#camVideo');
+    v.srcObject = stream;
+    await v.play();
+    $('#scanMsg').textContent = '';
+    scanning = true;
+    scanLoop(det);
   } catch (e) {
-    $('#scanMsg').textContent = 'カメラを起動できませんでした。ブラウザのカメラの許可を確認してください。（' + (e.message || e) + '）';
+    $('#scanMsg').textContent = (e && e.name === 'NotAllowedError')
+      ? 'カメラが許可されていません。ブラウザの設定でこのサイトのカメラを許可してください。'
+      : 'カメラを起動できませんでした（' + (e.message || e) + '）';
   }
 }
+
+async function scanLoop(det) {
+  const v = $('#camVideo');
+  while (scanning) {
+    if (v.readyState >= 2 && v.videoWidth) {
+      // 画面の枠（横長）に当たる部分だけを切り出して読む → 速く、誤読も減る
+      const vw = v.videoWidth, vh = v.videoHeight;
+      const sw = Math.round(vw * 0.9), sh = Math.round(vh * 0.4);
+      const sx = Math.round((vw - sw) / 2), sy = Math.round((vh - sh) / 2);
+      const scale = Math.min(1, 1280 / sw);
+      cropCanvas.width = Math.round(sw * scale); cropCanvas.height = Math.round(sh * scale);
+      cropCtx.drawImage(v, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+      try {
+        const codes = await det.detect(cropCanvas);
+        for (const c of codes) await onCode(c.rawValue);
+      } catch (e) { /* 次のフレームへ */ }
+    }
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+
 async function stopScan() {
-  if (scanner) { try { if (scanner.isScanning) await scanner.stop(); scanner.clear(); } catch (e) {} scanner = null; }
+  scanning = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('#camVideo').srcObject = null;
+  $('#btnTorch').classList.remove('on');
   if ($('#dlgScan').open) $('#dlgScan').close();
 }
+
+$('#btnTorch').onclick = async () => {
+  if (!stream) return;
+  const track = stream.getVideoTracks()[0];
+  const on = !$('#btnTorch').classList.contains('on');
+  try { await track.applyConstraints({ advanced: [{ torch: on }] }); $('#btnTorch').classList.toggle('on', on); } catch (e) {}
+};
+
+function flashHit() {
+  const f = $('.cam-frame');
+  f.classList.add('hit');
+  setTimeout(() => f.classList.remove('hit'), 400);
+}
+
 async function onCode(text) {
   const isbn = isbnNormalize(text);
   if (!isbn) {
@@ -463,6 +699,7 @@ async function onCode(text) {
   if (busy || (isbn === lastCode && now - lastAt < 4000)) return;
   lastCode = isbn; lastAt = now;
   if (navigator.vibrate) navigator.vibrate(60);
+  flashHit();
   if ($('#scanCont').checked) {
     busy = true;
     try { await registerIsbn(isbn, { quick: true }); } finally { busy = false; }
@@ -512,14 +749,14 @@ function toast(s) {
 /* ---------- イベント ---------- */
 $$('.tab').forEach(t => t.onclick = () => { kind = t.dataset.kind; render(); window.scrollTo(0, 0); });
 $('#q').oninput = e => { filt.q = e.target.value; render(); };
-[['#fGenre', 'genre'], ['#fTag', 'tag'], ['#fSize', 'size'], ['#fCond', 'cond'], ['#fLib', 'lib'], ['#sort', 'sort']]
+[['#fGenre', 'genre'], ['#fTag', 'tag'], ['#fSize', 'size'], ['#fNew', 'newer'], ['#fCond', 'cond'], ['#fLib', 'lib'], ['#sort', 'sort']]
   .forEach(([s, k]) => $(s).onchange = e => { filt[k] = e.target.value; render(); });
 $('#shelf').onclick = e => {
   const el = e.target.closest('.book'); if (!el) return;
   const b = state.books.find(x => x.id === el.dataset.id);
   if (b) openEdit({ ...b, tags: [...(b.tags || [])], libs: (b.libs || []).map(l => ({ ...l })) });
 };
-$('#btnAdd').onclick = () => { $('#addMsg').textContent = ''; $('#isbnInput').value = ''; $('#dlgAdd').showModal(); };
+$('#btnAdd').onclick = () => { getDetector().catch(() => {}); $('#addMsg').textContent = ''; $('#isbnInput').value = ''; $('#dlgAdd').showModal(); };
 $('#btnScan').onclick = startScan;
 $('#btnScanClose').onclick = stopScan;
 $('#dlgScan').addEventListener('cancel', e => { e.preventDefault(); stopScan(); });
@@ -548,7 +785,10 @@ $('#formEdit').onsubmit = e => {
   const data = readForm();
   if (!data.title) { toast('書名を入れてください'); return; }
   const wasKind = editing.kind;
-  saveBook({ ...editing, ...data });
+  const live = editing.id && state.books.find(b => b.id === editing.id);
+  const obj = { ...editing, ...(live || {}), ...data };   // 版の確認結果など、編集中に変わった値を失わないように
+  saveBook(obj);
+  if (!editing.id) bgCheck(obj.id);
   $('#dlgEdit').close();
   if (editing.id && wasKind && wasKind !== data.kind) toast(data.kind === 'owned' ? '蔵書に移しました' : '読みたい本に移しました');
   else toast('保存しました');
@@ -589,6 +829,14 @@ $('#genreList').addEventListener('click', e => {
   } else return;
   save(); renderGenres(); render();
 });
+$('#btnEdAll').onclick = async () => {
+  if (edRunning) { $('#edMsg').textContent = 'いま確認中です。しばらくお待ちください。'; return; }
+  const btn = $('#btnEdAll');
+  btn.disabled = true;
+  const r = await runEditionChecks({ all: true, onProgress: (d, n) => { $('#edMsg').textContent = `確認中… ${d} / ${n} 冊`; } });
+  btn.disabled = false;
+  $('#edMsg').textContent = r ? `${r.checked}冊を確認しました。${r.found ? `新しい版が見つかった本：${r.found}冊` : '新しく見つかった版はありません。'}` : '';
+};
 $('#btnExport').onclick = () => download(`zousho-${stamp()}.json`, JSON.stringify(state, null, 1), 'application/json');
 $('#btnCsv').onclick = () => download(`zousho-${stamp()}.csv`, toCsv(), 'text/csv');
 $('#fileImport').onchange = async e => {
@@ -613,3 +861,5 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 render();
+// 開いて少したってから、確認から日がたった本を少しずつ確認する
+setTimeout(() => { if (navigator.onLine !== false) runEditionChecks().catch(() => {}); }, 4000);
